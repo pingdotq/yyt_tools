@@ -52,7 +52,7 @@ function jsonResponse(data) {
 }
 
 function getEntrySheet(sheetName) {
-  if (sheetName !== '总表' && sheetName !== '重发') {
+  if (sheetName !== '总表' && sheetName !== '重发录入') {
     throw new Error('无效的录入工作表。');
   }
   return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
@@ -219,7 +219,7 @@ function onEdit(e) {
   const range = e.range;
   const sheet = range.getSheet();
 
-  if (sheet.getName() != "总表" && sheet.getName() != "重发") return;
+  if (sheet.getName() != "总表" && sheet.getName() != "重发录入") return;
 
   const row = range.getRow();
 
