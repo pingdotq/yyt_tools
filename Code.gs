@@ -1,6 +1,6 @@
 // ==================== 全局设置 ====================
 const LOCK_CELL = 'Q1'; // 用于锁定的单元格
-const LOCK_TIMEOUT_MINUTES = 3; // 锁的超时时间（分钟）
+const LOCK_TIMEOUT_SECONDS = 15; // 锁的超时时间（秒）
 
 /**
  * Legacy Web App URL: the user interface is now hosted by Cloudflare Pages.
@@ -74,12 +74,12 @@ function requestSessionLockAndSerial(sheetName = '总表') {
 
   // 检查是否存在有效的锁
   if (lockTimestamp && typeof lockTimestamp.getTime === 'function') {
-    const timeElapsed = (currentTime - lockTimestamp.getTime()) / 1000 / 60;
+    const timeElapsed = (currentTime - lockTimestamp.getTime()) / 1000;
 
     // 如果锁未超时，则拒绝新的请求
-    if (timeElapsed < LOCK_TIMEOUT_MINUTES) {
-      const waitTime = Math.ceil(LOCK_TIMEOUT_MINUTES - timeElapsed);
-      return { success: false, message: `系统当前正被占用，请大约 ${waitTime} 分钟后再试。` };
+    if (timeElapsed < LOCK_TIMEOUT_SECONDS) {
+      const waitTime = Math.ceil(LOCK_TIMEOUT_SECONDS - timeElapsed);
+      return { success: false, message: `系统当前正被占用，请大约 ${waitTime} 秒后再试。` };
     }
   }
 
