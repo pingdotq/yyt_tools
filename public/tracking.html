@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- 引入 html5-qrcode 库 -->
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        font-family: Arial, sans-serif; padding: 16px; margin: 0;
+        background-color: #f2b55e; font-size: 18px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      h2 { text-align: center; font-size: 28px; margin-bottom: 24px; }
+      .container { 
+        max-width: 480px; 
+        margin: 0 auto; 
+        width: 100%;
+      }
+
+      /* 扫描器容器样式 */
+      #reader {
+        width: 100%;
+        max-width: 480px;
+        margin: 16px auto;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        overflow: hidden; /* 保持圆角 */
+        background-color: #fff;
+      }
+
+      .form-container { display: flex; flex-direction: column; gap: 12px; }
+      input[type="text"] {
+        padding: 16px; font-size: 18px; border: 1px solid #ccc;
+        border-radius: 8px; height: 50px;
+      }
+      button {
+        padding: 14px; font-size: 18px; border-radius: 8px; border: none;
+        background-color: #4CAF50; color: white; cursor: pointer; font-weight: bold;
+        transition: background-color 0.2s;
+      }
+      button:hover { background-color: #45a049; }
+      button:disabled { background-color: #cccccc; cursor: not-allowed; }
+      
+      /* 删除按钮样式 */
+      .delete-btn {
+        background-color: #d9534f; /* 红色 */
+        color: white;
+        border: none;
+        border-radius: 50%; /* 圆形 */
+        width: 30px;
+        height: 30px;
+        font-size: 18px;
+        font-weight: bold;
+        cursor: pointer;
+        line-height: 30px;
+        text-align: center;
+        flex-shrink: 0; /* 防止按钮变形 */
+        padding: 0;
+      }
+      .delete-btn:hover {
+        background-color: #c9302c;
+      }
+
+      #serial-display-container {
+        text-align: center; margin-top: 20px; font-size: 20px; color: #333;
+      }
+      #next-serial-display {
+        color: #d9534f; font-weight: bold; background-color: white;
+        padding: 4px 8px; border-radius: 5px;
+      }
+      #local-entries { margin-top: 24px; }
+      #local-list {
+        list-style-type: none; padding: 0; margin-top: 8px; background-color: #fff;
+        border-radius: 8px; max-height: 200px; overflow-y: auto; padding: 8px;
+      }
+      #local-list li {
+        padding: 10px 12px; border-bottom: 1px solid #eee; display: flex;
+        justify-content: space-between; align-items: center;
+        gap: 10px;
+      }
+      #local-list li:last-child { border-bottom: none; }
+      #local-list li.highlight { background-color: #fff9c4; }
+      
+      /* 列表项内容样式，用于处理长文本 */
+      .entry-details {
+        min-width: 0; /* 允许收缩 */
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .entry-details .serial { 
+        font-weight: bold; 
+        color: #007bff; 
+        margin-right: 10px; /* 序号和单号间距 */
+      }
+      
+      #result {
+        margin-top: 24px; font-size: 18px; line-height: 1.6; color: #333;
+        background-color: #fff; padding: 16px; border-radius: 8px;
+        box-shadow: 0 0 6px rgba(0,0,0,0.1);
+        word-wrap: break-word;
+        width: 100%;
+      }
+      .message-box {
+        padding: 16px; border-radius: 8px; text-align: center;
+        font-weight: bold;
+      }
+      .error-message {
+        background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb;
+      }
+      .success-message {
+        background-color: #d4edda; color: #155724; border-color: #c3e6cb;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div id="app-content">
+        <h2>YYT异常件录入</h2>
+        <h4 id="serial-display-container">
+          下一个序号: <span id="next-serial-display">请求中...</span>
+        </h4>
+        
+        <!-- 扫描器将在此处渲染 -->
+        <div id="reader"></div>
+
+        <div class="form-container">
+          <input 
+            type="text" 
+            id="trackingInput" 
+            placeholder="正在请求录入许可..." 
+            onkeydown="if (event.key === 'Enter') addLocalTracking();"
+            disabled 
+          >
+          <button id="submitBtn" onclick="submitAll()">全部提交</button>
+        </div>
+        <div id="local-entries">
+          <h4>待提交列表 (<span id="count">0</span>):</h4>
+          <ul id="local-list"></ul>
+        </div>
+      </div>
+      <div id="result"></div>
+    </div>
+
+    <script src="/api.js"></script>
+    <script>
+      const PENDING_KEY = 'pendingTrackingEntries';
+      const input = document.getElementById('trackingInput');
+      const submitBtn = document.getElementById('submitBtn');
+      const listElement = document.getElementById('local-list');
+      const countElement = document.getElementById('count');
+      const resultElement = document.getElementById('result');
+      const serialDisplay = document.getElementById('next-serial-display');
+      const appContent = document.getElementById('app-content');
+      
+      let g_initialSerial = ''; // 由服务器提供的第一个可用序号
+      let g_nextSerial = '';    // 当前计算出的下一个可用序号
+      let g_isScanPaused = false; // 新增：扫描冷却状态
+
+      let audioContext;
+
+      // 页面加载时，请求会话锁
+      window.addEventListener('DOMContentLoaded', initializeSession);
+      
+      // 页面关闭或刷新时，尽力释放锁
+      window.addEventListener('pagehide', function() {
+        fetch('/api/releaseSessionLock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          keepalive: true
+        });
+      });
+
+      // 初始化会话，获取锁和初始序号
+      function initializeSession() {
+        apiRequest('requestSessionLockAndSerial').then(function(response) {
+          if (response.success) {
+            g_initialSerial = response.serial; // 存储初始序号
+            setupPage();
+          } else {
+            showFatalError(response.message);
+          }
+        }).catch(function(error) {
+          showFatalError(`连接服务器失败：${error.message}`);
+        });
+      }
+      
+      // 设置页面，启用表单和扫描器
+      function setupPage() {
+        recalculateNextSerial(); // 根据本地存储计算 g_nextSerial
+        updateSerialDisplay();
+        renderLocalList();
+        input.disabled = false;
+        input.placeholder = "请扫描条码或手动输入后按回车";
+        input.focus();
+        
+        // 初始化条码扫描器
+        let html5QrcodeScanner = new Html5QrcodeScanner(
+          "reader",
+          { 
+            fps: 10, 
+            qrbox: { width: 250, height: 250 },
+            rememberLastUsedCamera: true,
+            aspectRatio: 0.5
+          },
+          false
+        );
+        html5QrcodeScanner.render(onScanSuccess, onScanFailure);
+      }
+      
+      // 扫描成功回调
+      function onScanSuccess(decodedText, decodedResult) {
+        // 如果扫描正在冷却中，则忽略本次结果
+        if (g_isScanPaused) {
+          return;
+        }
+
+        // 1. 立即进入冷却状态
+        g_isScanPaused = true;
+
+        playBeep();
+        
+        // 2. 执行原有逻辑
+        input.value = decodedText;
+        addLocalTracking();
+        
+        // 3. 3秒后解除冷却
+        setTimeout(() => {
+          g_isScanPaused = false;
+        }, 3000); // 3000毫秒 = 3秒
+      }
+
+      // 扫描失败回调
+      function onScanFailure(error) {
+        // 仅在控制台记录，不打扰用户
+        console.warn(`条码扫描失败: ${error}`);
+      }
+      
+      // 显示致命错误，禁用整个应用
+      function showFatalError(message) {
+        const box = document.createElement('div');
+        box.className = 'message-box error-message';
+        const title = document.createElement('b');
+        title.textContent = '操作被阻止';
+        box.append(title, document.createElement('br'), document.createTextNode(message));
+        appContent.replaceChildren(box);
+      }
+      
+      // --- 序号计算和状态管理 ---
+      
+      const serialRegex = /^(\d+)([a-z])$/i;
+      // 解析序号字符串为可比较的对象
+      function parseSerial(serial) {
+          const match = serial.match(serialRegex);
+          if (!match) return { num: -1, char: 'a' }; // 使 '0a' 有效
+          return {
+              num: parseInt(match[1], 10),
+              char: match[2].toLowerCase()
+          };
+      }
+
+      // 比较两个列表项的序号 (用于排序)
+      function compareSerials(a, b) {
+          const serialA = parseSerial(a.serial);
+          const serialB = parseSerial(b.serial);
+          
+          if (serialA.char < serialB.char) return -1;
+          if (serialA.char > serialB.char) return 1;
+          return serialA.num - serialB.num;
+      }
+
+      // 纯前端生成下一个序号
+      function generateNextClientSerial(lastSerial) {
+        const parts = parseSerial(lastSerial);
+        if (parts.num === -1 && lastSerial !== '') return '0a'; // 处理初始空值
+        
+        let number = parts.num + 1;
+        let letter = parts.char;
+        
+        if (number > 99) {
+          number = 0;
+          letter = String.fromCharCode(letter.charCodeAt(0) + 1);
+          if (letter > 'z') letter = 'a';
+        }
+        return `${number}${letter}`;
+      }
+      
+      // (核心) 重新计算下一个可用的序号
+      function recalculateNextSerial() {
+        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        if (pendingList.length === 0) {
+          g_nextSerial = g_initialSerial; // 列表为空，回退到服务器给的初始序号
+          return;
+        }
+        // 列表不为空，必须排序找到最大的序号
+        pendingList.sort(compareSerials);
+        const lastSerialInList = pendingList[pendingList.length - 1].serial;
+        g_nextSerial = generateNextClientSerial(lastSerialInList);
+      }
+      
+      // 更新界面上显示的“下一个序号”
+      function updateSerialDisplay() {
+          serialDisplay.textContent = g_nextSerial;
+      }
+      
+      // 添加单号到本地列表
+      function addLocalTracking() {
+        const trackingNumber = input.value.trim();
+        if (!trackingNumber) return;
+
+        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        if (pendingList.some(item => item.tracking === trackingNumber)) {
+            // 使用自定义提示框
+            resultElement.innerText = `❌ 此单号 "${trackingNumber}" 已在待提交列表中。`;
+            // 短暂高亮提示
+            resultElement.classList.add('error-message');
+            setTimeout(() => resultElement.classList.remove('error-message'), 2000);
+            
+            input.value = '';
+            input.focus();
+            return;
+        }
+        
+        resultElement.innerText = ""; // 清除错误提示
+
+        const newEntrySerial = g_nextSerial; // 使用当前可用的下一个序号
+        const newEntry = { tracking: trackingNumber, serial: newEntrySerial };
+        
+        pendingList.push(newEntry);
+        localStorage.setItem(PENDING_KEY, JSON.stringify(pendingList));
+
+        // 立刻计算出再下一个序号
+        g_nextSerial = generateNextClientSerial(newEntrySerial);
+        
+        updateSerialDisplay();
+        renderLocalList();
+        input.value = '';
+        input.focus();
+      }
+
+      function playBeep() {
+        try {
+          // 懒加载 AudioContext，确保用户已与页面交互
+          if (!audioContext) {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          
+          // 修复浏览器因自动播放策略而挂起的问题
+          if (audioContext.state === 'suspended') {
+            audioContext.resume();
+          }
+
+          const oscillator = audioContext.createOscillator();
+          const gainNode = audioContext.createGain();
+
+          oscillator.connect(gainNode);
+          gainNode.connect(audioContext.destination);
+
+          oscillator.type = 'triangle'; // 'sine'太刺耳, 'triangle'更柔和
+          oscillator.frequency.setValueAtTime(880, audioContext.currentTime); // 频率 (Hz)
+          gainNode.gain.setValueAtTime(0.1, audioContext.currentTime); // 音量 (10%)
+
+          oscillator.start(audioContext.currentTime);
+          oscillator.stop(audioContext.currentTime + 0.1); // 持续时间 (0.1秒)
+        } catch (e) {
+          // 如果音频播放失败, 仅在控制台记录错误, 不打扰用户
+          console.error("Audio playback failed:", e);
+        }
+      }
+      
+      // (新增) 删除一个条目
+      function deleteEntry(serialToDelete) {
+        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        const newList = pendingList.filter(item => item.serial !== serialToDelete);
+        localStorage.setItem(PENDING_KEY, JSON.stringify(newList));
+        
+        // 删除后，必须从头重新计算下一个序号
+        recalculateNextSerial();
+        
+        // 重新渲染所有内容
+        updateSerialDisplay();
+        renderLocalList();
+        input.focus();
+      }
+
+      // 渲染本地列表
+      function renderLocalList() {
+        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        // 按序号排序，最新的在最上面
+        pendingList.sort(compareSerials).reverse(); 
+        
+        listElement.innerHTML = '';
+        pendingList.forEach((item, index) => {
+          const li = document.createElement('li');
+          const details = document.createElement('div');
+          details.className = 'entry-details';
+          const serial = document.createElement('span');
+          serial.className = 'serial';
+          serial.textContent = item.serial;
+          const tracking = document.createElement('span');
+          tracking.textContent = item.tracking;
+          details.append(serial, tracking);
+
+          const deleteButton = document.createElement('button');
+          deleteButton.className = 'delete-btn';
+          deleteButton.title = '删除';
+          deleteButton.textContent = '×';
+          li.append(details, deleteButton);
+          
+          // 高亮最新添加的（即列表中的第一项）
+          if (index === 0) li.classList.add('highlight'); 
+          
+          // 为删除按钮添加事件监听
+          deleteButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteEntry(item.serial);
+          });
+          
+          listElement.appendChild(li);
+        });
+        countElement.textContent = pendingList.length;
+      }
+
+      // 提交所有数据到后端
+      function submitAll() {
+        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        if (pendingList.length === 0) {
+          resultElement.innerText = "没有需要提交的 Tracking Number";
+          return;
+        }
+        
+        resultElement.innerText = "提交中，请勿关闭页面...";
+        input.disabled = true;
+        submitBtn.disabled = true;
+        
+        apiRequest('processMultipleTrackingNumbers', { entries: pendingList }).then(function(response) {
+          if (response.success) {
+            localStorage.removeItem(PENDING_KEY);
+            const box = document.createElement('div');
+            box.className = 'message-box success-message';
+            box.textContent = `${response.message} 如需继续录入，请刷新页面。`;
+            appContent.replaceChildren(box);
+            resultElement.innerText = "";
+          } else {
+            resultElement.innerText = "❌ " + response.message;
+            input.disabled = false;
+            submitBtn.disabled = false;
+          }
+        }).catch(function(error) {
+          resultElement.innerText = `❌ 提交失败：${error.message}`;
+          input.disabled = false;
+          submitBtn.disabled = false;
+        });
+      }
+    </script>
+  </body>
+</html>
+

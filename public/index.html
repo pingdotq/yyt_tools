@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- 引入 html5-qrcode 库 (使用带版本号的精确 URL) -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: Arial, sans-serif;
+        padding: 16px;
+        margin: 0;
+        background-color: #f9f9f9;
+        font-size: 18px;
+        /* 确保内容居中 */
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      h2 {
+        text-align: center;
+        font-size: 28px;
+        margin-bottom: 24px;
+      }
+      
+      /* --- 预加载模块样式 --- */
+      .preload-container {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        max-width: 480px;
+        width: 100%;
+        margin-bottom: 20px;
+        background-color: #fff;
+        padding: 10px;
+        border-radius: 8px;
+        box-shadow: 0 0 6px rgba(0,0,0,0.1);
+      }
+      .preload-container input {
+        width: 80px;
+        padding: 10px;
+        font-size: 16px;
+        height: auto;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+      }
+      .preload-container button {
+        padding: 10px 15px;
+        font-size: 16px;
+        background-color: #007bff;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background-color 0.2s;
+      }
+      .preload-container button:hover {
+        background-color: #0056b3;
+      }
+      #preloadStatus {
+        font-size: 14px;
+        margin-left: 10px;
+        flex-grow: 1;
+      }
+      .status-loading { color: #555; }
+      .status-success { color: green; }
+      .status-error { color: red; }
+      /* --- 样式结束 --- */
+
+
+      /* 扫描器容器样式 */
+      #reader {
+        width: 100%;
+        max-width: 480px;
+        margin: 16px auto;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        overflow: hidden; /* 保持圆角 */
+      }
+
+      .form-container {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-width: 480px;
+        margin: 0 auto;
+        width: 100%;
+      }
+
+      input[type="text"] {
+        padding: 16px;
+        font-size: 18px;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        height: 50px;
+        width: 100%;
+      }
+
+      #result {
+        margin-top: 24px;
+        font-size: 18px;
+        line-height: 1.6;
+        color: #333;
+        background-color: #fff;
+        padding: 16px;
+        border-radius: 8px;
+        box-shadow: 0 0 6px rgba(0,0,0,0.1);
+        max-width: 480px;
+        width: 100%;
+      }
+
+      #bottom {
+        font-size: 20px;
+        max-width: 480px;
+        margin-top: 50px;
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>YYT异常件查询</h2>
+
+    <!-- 预加载模块 -->
+    <div class="preload-container">
+      <label for="rowCountInput" style="font-size: 16px;">预加载行数:</label>
+      <input type="number" id="rowCountInput" value="100" min="1">
+      <button id="preloadBtn" onclick="preloadData()">预加载数据</button>
+      <div id="preloadStatus"></div>
+    </div>
+
+
+    <!-- 扫描器将在此处渲染 -->
+    <div id="reader"></div>
+
+    <div class="form-container">
+      <input 
+        type="text" 
+        id="trackingInput" 
+        placeholder="请先预加载数据再扫描" 
+        onkeydown="if (event.key === 'Enter') search();"
+      >
+    </div>
+
+    <div id="result"></div>
+    <div id="bottom">
+      <a class="add-tracking-link" href="/tracking.html">打开异常件录入页</a>
+    </div>
+
+    <script src="/api.js"></script>
+    <script>
+      // 扫描冷却状态
+      let g_isScanPaused = false;
+      // 用于存储预加载的数据
+      let localSheetData = []; 
+
+      let audioContext;
+      
+      // 扫描成功时的回调函数
+      function onScanSuccess(decodedText, decodedResult) {
+        // 如果扫描正在冷却中，则忽略本次结果
+        if (g_isScanPaused) {
+          return;
+        }
+
+        // 1. 立即进入冷却状态
+        g_isScanPaused = true;
+        
+        // 2. 将扫描到的条码内容填入输入框
+        document.getElementById("trackingInput").value = decodedText;
+
+        playBeep();
+        
+        // 3. 自动执行查询
+        search();
+        
+        // 4. 3秒后解除冷却
+        setTimeout(() => {
+          g_isScanPaused = false;
+        }, 3000); // 3000毫秒 = 3秒
+      }
+
+      // 扫描失败时的回调函数（可选）
+      function onScanFailure(error) {
+        // 可以在控制台打印错误，但通常不需要提示用户
+        // console.warn(`条码扫描失败: ${error}`);
+      }
+
+      window.onload = function() {
+        const inputEl = document.getElementById("trackingInput");
+        inputEl.focus(); // 页面加载时依然聚焦输入框，方便手动输入
+
+        // 检查 Html5QrcodeScanner 是否已定义
+        if (typeof Html5QrcodeScanner !== 'undefined') {
+          // 初始化条码扫描器
+          // "reader" 是上面 <div> 的 id
+          let html5QrcodeScanner = new Html5QrcodeScanner(
+            "reader",
+            { 
+              fps: 10, // 扫描帧率
+              qrbox: { width: 250, height: 250 }, // 扫描框大小
+              rememberLastUsedCamera: true, // 记住上次使用的摄像头
+              aspectRatio: 0.5
+            },
+            /* verbose= */ false
+          );
+          
+          // 渲染扫描器
+          html5QrcodeScanner.render(onScanSuccess, onScanFailure);
+        } else {
+          console.error("Html5QrcodeScanner 库未成功加载。");
+          document.getElementById("reader").innerText = "扫描器加载失败，请检查网络连接或刷新页面。";
+        }
+      }
+      
+      // 预加载数据功能
+      function preloadData() {
+        const rowCountInput = document.getElementById("rowCountInput");
+        const rowCount = rowCountInput.value;
+        const statusEl = document.getElementById("preloadStatus");
+        const inputEl = document.getElementById("trackingInput");
+
+        if (rowCount <= 0) {
+          statusEl.innerText = "请输入有效的行数。";
+          statusEl.className = 'status-error';
+          return;
+        }
+
+        statusEl.innerText = "正在预加载数据...";
+        statusEl.className = 'status-loading';
+        localSheetData = []; // 清空旧数据
+
+        apiRequest('getSheetData', { sheetName: "总表", rowCount })
+          .then(function(data) {
+            if (data && data.length > 0) {
+              localSheetData = data;
+              statusEl.innerText = `成功预加载 ${data.length} 行数据。`;
+              statusEl.className = 'status-success';
+              inputEl.placeholder = "请扫描或输入单号";
+            } else {
+              statusEl.innerText = "加载完成，但未返回数据。";
+              statusEl.className = 'status-error';
+            }
+          })
+          .catch(function(err) {
+            statusEl.innerText = `加载失败: ${err.message}`;
+            statusEl.className = 'status-error';
+          })
+      }
+
+      function playBeep() {
+        try {
+          // 懒加载 AudioContext，确保用户已与页面交互
+          if (!audioContext) {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          
+          // 修复浏览器因自动播放策略而挂起的问题
+          if (audioContext.state === 'suspended') {
+            audioContext.resume();
+          }
+
+          const oscillator = audioContext.createOscillator();
+          const gainNode = audioContext.createGain();
+
+          oscillator.connect(gainNode);
+          gainNode.connect(audioContext.destination);
+
+          oscillator.type = 'triangle'; // 'sine'太刺耳, 'triangle'更柔和
+          oscillator.frequency.setValueAtTime(880, audioContext.currentTime); // 频率 (Hz)
+          gainNode.gain.setValueAtTime(0.1, audioContext.currentTime); // 音量 (10%)
+
+          oscillator.start(audioContext.currentTime);
+          oscillator.stop(audioContext.currentTime + 0.1); // 持续时间 (0.1秒)
+        } catch (e) {
+          // 如果音频播放失败, 仅在控制台记录错误, 不打扰用户
+          console.error("Audio playback failed:", e);
+        }
+      }
+
+      // 查询功能
+      function search() {
+        const inputEl = document.getElementById("trackingInput");
+        const trackingNumber = inputEl.value.trim();
+        const resultEl = document.getElementById("result");
+
+        if (!trackingNumber) {
+          resultEl.innerText = "请输入 Tracking Number";
+          inputEl.focus();
+          return;
+        }
+
+        // 检查是否已预加载数据
+        if (localSheetData.length === 0) {
+          resultEl.textContent = '请先点击 "预加载数据" 按钮。';
+          inputEl.focus();
+          return;
+        }
+
+        resultEl.innerText = "正在本地数据中查询...";
+
+        let found = false;
+        for (const row of localSheetData) {
+          // 数据从B列开始，B列是索引0, C是1, D是2, E是3
+          const trackingInSheet = row[0] ? row[0].toString().trim() : '';
+          
+          if (trackingInSheet === trackingNumber) {
+            resultEl.replaceChildren();
+            appendResultLine(resultEl, row[0], ' (本地查询)');
+            appendResultLine(resultEl, '序号:', row[1] || 'N/A');
+            appendResultLine(resultEl, '操作:', row[2] || 'N/A');
+            appendResultLine(resultEl, '说明:', row[3] || 'N/A');
+            found = true;
+            break; // 找到后停止循环
+          }
+        }
+
+        if (!found) {
+          resultEl.innerText = `在预加载的 ${localSheetData.length} 行数据中未找到 "${trackingNumber}"。`;
+        }
+
+        inputEl.value = ""; // 查询后清空输入框
+        inputEl.focus(); // 重新聚焦
+      }
+
+      function appendResultLine(container, label, value) {
+        const line = document.createElement('div');
+        const labelElement = document.createElement('strong');
+        labelElement.textContent = label;
+        line.append(labelElement, document.createTextNode(String(value)));
+        container.appendChild(line);
+      }
+    </script>
+  </body>
+</html>
+
