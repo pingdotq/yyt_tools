@@ -24,14 +24,14 @@ function doPost(e) {
     let result;
     switch (request.action) {
       case 'requestSessionLockAndSerial':
-        result = requestSessionLockAndSerial();
+        result = requestSessionLockAndSerial(request.sheetName);
         break;
       case 'releaseSessionLock':
-        releaseSessionLock();
+        releaseSessionLock(request.sheetName);
         result = { success: true };
         break;
       case 'processMultipleTrackingNumbers':
-        result = processMultipleTrackingNumbers(request.entries);
+        result = processMultipleTrackingNumbers(request.entries, request.sheetName);
         break;
       case 'getSheetData':
         result = getSheetData(request.sheetName, request.rowCount);
@@ -51,14 +51,21 @@ function jsonResponse(data) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function getEntrySheet(sheetName) {
+  if (sheetName !== '总表' && sheetName !== '重发') {
+    throw new Error('无效的录入工作表。');
+  }
+  return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+}
+
 /**
- * 请求会话锁并获取初始序号（匿名、基于时间）
+ * 请求所选工作表的会话锁并获取初始序号。
  * @returns {object} 返回成功与否、消息以及最新的序号
  */
-function requestSessionLockAndSerial() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("总表");
+function requestSessionLockAndSerial(sheetName = '总表') {
+  const sheet = getEntrySheet(sheetName);
   if (!sheet) {
-    return { success: false, message: '错误：找不到名为“总表”的工作表。' };
+    return { success: false, message: `错误：找不到名为“${sheetName}”的工作表。` };
   }
   
   const lockRange = sheet.getRange(LOCK_CELL);
@@ -87,9 +94,9 @@ function requestSessionLockAndSerial() {
 /**
  * 释放会话锁（由前端在关闭页面时尝试调用）
  */
-function releaseSessionLock() {
+function releaseSessionLock(sheetName = '总表') {
   try {
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("总表");
+    const sheet = getEntrySheet(sheetName);
     if (sheet) {
       sheet.getRange(LOCK_CELL).clearContent();
     }
@@ -101,16 +108,17 @@ function releaseSessionLock() {
 /**
  * 接收前端生成的完整数据（包括序号）并写入表格
  * @param {Array<Object>} entries - 包含 {tracking, serial} 对象的数组
+ * @param {string} sheetName - 要写入的工作表名称
  * @returns {object} 返回操作结果
  */
-function processMultipleTrackingNumbers(entries) {
+function processMultipleTrackingNumbers(entries, sheetName = '总表') {
   if (!entries || !Array.isArray(entries) || entries.length === 0) {
     return { success: false, message: "提交的数据为空。" };
   }
 
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("总表");
+  const sheet = getEntrySheet(sheetName);
   if (!sheet) {
-    return { success: false, message: '找不到名为“总表”的工作表。' };
+    return { success: false, message: `找不到名为“${sheetName}”的工作表。` };
   }
   
   try {
@@ -211,7 +219,7 @@ function onEdit(e) {
   const range = e.range;
   const sheet = range.getSheet();
 
-  if (sheet.getName() != "总表") return;
+  if (sheet.getName() != "总表" && sheet.getName() != "重发") return;
 
   const row = range.getRow();
 

@@ -2,6 +2,8 @@
 
 页面托管在 Cloudflare Pages；Pages Functions 将 API 请求转发给 Apps Script，Apps Script 负责访问 Google Sheets。摄像头由 Pages 上的 HTTPS 页面调用。
 
+录入页支持“异常件录入”（工作表“总表”）和“重发件录入”（工作表“重发”）；两个工作表都需要存在且使用相同的录入列结构。两种模式使用不同的页面背景和独立的本地待提交列表。
+
 ## 部署
 
 1. 将仓库连接到 Cloudflare Pages，设置构建输出目录为 `public`，无需构建命令。`functions/` 保持在项目根目录。

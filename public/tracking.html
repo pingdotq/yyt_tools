@@ -14,12 +14,25 @@
         flex-direction: column;
         align-items: center;
       }
+      body.theme-exception { background-color: #f2b55e; }
+      body.theme-resend { background-color: #a9d8f5; }
       h2 { text-align: center; font-size: 28px; margin-bottom: 24px; }
       .container { 
         max-width: 480px; 
         margin: 0 auto; 
         width: 100%;
       }
+      .mode-selection {
+        max-width: 480px;
+        width: 100%;
+        margin: 40px auto;
+        padding: 20px;
+        background-color: #fff;
+        border-radius: 8px;
+        box-shadow: 0 0 6px rgba(0,0,0,0.1);
+        text-align: center;
+      }
+      .mode-selection button { width: 100%; margin-top: 12px; }
 
       /* 扫描器容器样式 */
       #reader {
@@ -118,9 +131,19 @@
     </style>
   </head>
   <body>
+    <div id="mode-selection" class="mode-selection">
+      <h2>请选择录入功能</h2>
+      <button type="button" data-sheet="总表" data-title="YYT异常件录入" data-theme="exception">
+        异常件录入
+      </button>
+      <button type="button" data-sheet="重发" data-title="YYT重发件录入" data-theme="resend">
+        重发件录入
+      </button>
+    </div>
+
     <div class="container">
-      <div id="app-content">
-        <h2>YYT异常件录入</h2>
+      <div id="app-content" hidden>
+        <h2 id="page-title"></h2>
         <h4 id="serial-display-container">
           下一个序号: <span id="next-serial-display">请求中...</span>
         </h4>
@@ -136,7 +159,7 @@
             onkeydown="if (event.key === 'Enter') addLocalTracking();"
             disabled 
           >
-          <button id="submitBtn" onclick="submitAll()">全部提交</button>
+          <button id="submitBtn" onclick="submitAll()" disabled>全部提交</button>
         </div>
         <div id="local-entries">
           <h4>待提交列表 (<span id="count">0</span>):</h4>
@@ -148,7 +171,6 @@
 
     <script src="/api.js"></script>
     <script>
-      const PENDING_KEY = 'pendingTrackingEntries';
       const input = document.getElementById('trackingInput');
       const submitBtn = document.getElementById('submitBtn');
       const listElement = document.getElementById('local-list');
@@ -156,30 +178,49 @@
       const resultElement = document.getElementById('result');
       const serialDisplay = document.getElementById('next-serial-display');
       const appContent = document.getElementById('app-content');
+      const modeSelection = document.getElementById('mode-selection');
       
       let g_initialSerial = ''; // 由服务器提供的第一个可用序号
       let g_nextSerial = '';    // 当前计算出的下一个可用序号
       let g_isScanPaused = false; // 新增：扫描冷却状态
+      let g_sheetName = '';
+      let g_pendingKey = '';
+      let g_hasSessionLock = false;
 
       let audioContext;
 
-      // 页面加载时，请求会话锁
-      window.addEventListener('DOMContentLoaded', initializeSession);
-      
       // 页面关闭或刷新时，尽力释放锁
       window.addEventListener('pagehide', function() {
+        if (!g_hasSessionLock) return;
         fetch('/api/releaseSessionLock', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify({ sheetName: g_sheetName }),
           keepalive: true
         });
       });
 
-      // 初始化会话，获取锁和初始序号
-      function initializeSession() {
-        apiRequest('requestSessionLockAndSerial').then(function(response) {
+      modeSelection.querySelectorAll('button[data-sheet]').forEach(function(button) {
+        button.addEventListener('click', function() {
+          initializeSession(button.dataset.sheet, button.dataset.title, button.dataset.theme);
+        });
+      });
+
+      // 初始化所选工作表的会话锁和初始序号
+      function initializeSession(sheetName, title, theme) {
+        g_sheetName = sheetName;
+        g_pendingKey = sheetName === '总表'
+          ? 'pendingTrackingEntries'
+          : `pendingTrackingEntries:${sheetName}`;
+        document.body.classList.add(`theme-${theme}`);
+        document.title = title;
+        document.getElementById('page-title').textContent = title;
+        modeSelection.hidden = true;
+        appContent.hidden = false;
+
+        apiRequest('requestSessionLockAndSerial', { sheetName }).then(function(response) {
           if (response.success) {
+            g_hasSessionLock = true;
             g_initialSerial = response.serial; // 存储初始序号
             setupPage();
           } else {
@@ -196,6 +237,7 @@
         updateSerialDisplay();
         renderLocalList();
         input.disabled = false;
+        submitBtn.disabled = false;
         input.placeholder = "请扫描条码或手动输入后按回车";
         input.focus();
         
@@ -292,7 +334,7 @@
       
       // (核心) 重新计算下一个可用的序号
       function recalculateNextSerial() {
-        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        let pendingList = JSON.parse(localStorage.getItem(g_pendingKey) || '[]');
         if (pendingList.length === 0) {
           g_nextSerial = g_initialSerial; // 列表为空，回退到服务器给的初始序号
           return;
@@ -313,7 +355,7 @@
         const trackingNumber = input.value.trim();
         if (!trackingNumber) return;
 
-        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        let pendingList = JSON.parse(localStorage.getItem(g_pendingKey) || '[]');
         if (pendingList.some(item => item.tracking === trackingNumber)) {
             // 使用自定义提示框
             resultElement.innerText = `❌ 此单号 "${trackingNumber}" 已在待提交列表中。`;
@@ -332,7 +374,7 @@
         const newEntry = { tracking: trackingNumber, serial: newEntrySerial };
         
         pendingList.push(newEntry);
-        localStorage.setItem(PENDING_KEY, JSON.stringify(pendingList));
+        localStorage.setItem(g_pendingKey, JSON.stringify(pendingList));
 
         // 立刻计算出再下一个序号
         g_nextSerial = generateNextClientSerial(newEntrySerial);
@@ -375,9 +417,9 @@
       
       // (新增) 删除一个条目
       function deleteEntry(serialToDelete) {
-        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        let pendingList = JSON.parse(localStorage.getItem(g_pendingKey) || '[]');
         const newList = pendingList.filter(item => item.serial !== serialToDelete);
-        localStorage.setItem(PENDING_KEY, JSON.stringify(newList));
+        localStorage.setItem(g_pendingKey, JSON.stringify(newList));
         
         // 删除后，必须从头重新计算下一个序号
         recalculateNextSerial();
@@ -390,7 +432,7 @@
 
       // 渲染本地列表
       function renderLocalList() {
-        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        let pendingList = JSON.parse(localStorage.getItem(g_pendingKey) || '[]');
         // 按序号排序，最新的在最上面
         pendingList.sort(compareSerials).reverse(); 
         
@@ -428,7 +470,7 @@
 
       // 提交所有数据到后端
       function submitAll() {
-        let pendingList = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+        let pendingList = JSON.parse(localStorage.getItem(g_pendingKey) || '[]');
         if (pendingList.length === 0) {
           resultElement.innerText = "没有需要提交的 Tracking Number";
           return;
@@ -438,9 +480,13 @@
         input.disabled = true;
         submitBtn.disabled = true;
         
-        apiRequest('processMultipleTrackingNumbers', { entries: pendingList }).then(function(response) {
+        apiRequest('processMultipleTrackingNumbers', {
+          entries: pendingList,
+          sheetName: g_sheetName
+        }).then(function(response) {
           if (response.success) {
-            localStorage.removeItem(PENDING_KEY);
+            localStorage.removeItem(g_pendingKey);
+            g_hasSessionLock = false;
             const box = document.createElement('div');
             box.className = 'message-box success-message';
             box.textContent = `${response.message} 如需继续录入，请刷新页面。`;
